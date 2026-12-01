@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEON DROP — one prompt, one game</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: #050514; font-family: "Segoe UI", system-ui, sans-serif;
+    -webkit-user-select: none; user-select: none; touch-action: none;
+  }
+  #game { display: block; width: 100vw; height: 100vh; }
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: 14px; text-align: center;
+    color: #5f6b8a; font-size: 15px; letter-spacing: 2px; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hint">ARROWS / DRAG TO MOVE</div>
+<script>
+"use strict";
+/* NEON DROP — a tiny browser game built from one prompt.
+   A neon ship dodges falling blocks. Arrow keys or drag to move.
+   +1 score per dodge, 3 lives, faster over time, game over + restart. */
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+/* ---- state ---- */
+const SHIP_W = 86, SHIP_H = 34;
+let ship, blocks, particles, stars;
+let score, lives, speed, spawnTimer, running, over, flash, shake;
+let keys = {};
+
+function reset() {
+  ship = { x: W / 2, y: H - 170, vx: 0, inv: 0 };
+  blocks = [];
+  particles = [];
+  stars = [];
+  for (let i = 0; i < 70; i++) {
+    stars.push({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 2 + 0.5, tw: Math.random() * Math.PI * 2 });
+  }
+  score = 0; lives = 3; speed = 1; spawnTimer = 0;
+  running = true; over = false; flash = 0; shake = 0;
+}
+reset();
+
+/* ---- input: keyboard ---- */
+window.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") keys.left = true;
+  if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") keys.right = true;
+  if ((e.key === "r" || e.key === "R" || e.key === " " || e.key === "Enter") && over) reset();
+  if (e.key === " " || e.key === "ArrowLeft" || e.key === "ArrowRight") e.preventDefault();
+});
+window.addEventListener("keyup", (e) => {
+  if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") keys.left = false;
+  if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") keys.right = false;
+});
+
+/* ---- input: pointer drag ---- */
+let dragging = false, dragX = 0;
+function pointerX(e) { return (e.touches ? e.touches[0].clientX : e.clientX); }
+canvas.addEventListener("pointerdown", (e) => {
+  if (over) { reset(); return; }
+  dragging = true; dragX = pointerX(e);
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  const x = pointerX(e);
+  ship.x += (x - dragX) * 1.4;
+  dragX = x;
+});
+canvas.addEventListener("pointerup", () => { dragging = false; });
+canvas.addEventListener("pointercancel", () => { dragging = false; });
+
+/* ---- blocks ---- */
+const BLOCK_COLORS = ["#ff2d95", "#ff7a1a", "#ff2d95", "#b967ff", "#ff7a1a"];
+function spawnBlock() {
+  const w = 44 + Math.random() * 70;
+  blocks.push({
+    x: Math.random() * (W - w),
+    y: -60,
+    w: w,
+    h: 26 + Math.random() * 30,
+    vy: (7.0 + Math.random() * 4.0) * speed,
+    vx: (Math.random() - 0.5) * 0.8,
+    rot: (Math.random() - 0.5) * 0.5,
+    color: BLOCK_COLORS[(Math.random() * BLOCK_COLORS.length) | 0]
+  });
+}
+
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = 2 + Math.random() * 7;
+    particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, color });
+  }
+}
+
+function hitShip() {
+  lives -= 1;
+  flash = 0.5; shake = 14;
+  burst(ship.x, ship.y, "#22e6ff", 26);
+  ship.inv = 1.2;
+  if (lives <= 0) {
+    over = true; running = false;
+    burst(ship.x, ship.y, "#ff2d95", 60);
+    burst(ship.x, ship.y, "#22e6ff", 40);
+  }
+}
+
+/* ---- update ---- */
+function update(dt) {
+  if (flash > 0) flash -= dt;
+  if (shake > 0) shake = Math.max(0, shake - dt * 30);
+  if (ship.inv > 0) ship.inv -= dt;
+
+  // keyboard steering with smooth acceleration
+  const ACCEL = 2600, MAXV = 620;
+  if (keys.left) ship.vx -= ACCEL * dt;
+  if (keys.right) ship.vx += ACCEL * dt;
+  if (!keys.left && !keys.right) ship.vx *= Math.pow(0.0001, dt);
+  ship.vx = Math.max(-MAXV, Math.min(MAXV, ship.vx));
+  ship.x += ship.vx * dt;
+  ship.x = Math.max(SHIP_W / 2 + 8, Math.min(W - SHIP_W / 2 - 8, ship.x));
+
+  if (!running) return;
+
+  spawnTimer -= dt;
+  const interval = Math.max(0.22, 0.6 - score * 0.01);
+  if (spawnTimer <= 0) { spawnBlock(); spawnTimer = interval; }
+
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i];
+    b.y += b.vy * dt * 60;
+    b.x += b.vx * dt * 60;
+    b.rot += 0.002 * b.vx;
+    if (b.y > H + 80) {
+      blocks.splice(i, 1);
+      score += 1;
+      if (score % 10 === 0) speed += 0.16;   // faster every 10 points
+      continue;
+    }
+    // collision: block overlaps the ship's box
+    if (ship.inv <= 0 &&
+        b.x < ship.x + SHIP_W / 2 - 6 && b.x + b.w > ship.x - SHIP_W / 2 + 6 &&
+        b.y + b.h > ship.y - SHIP_H / 2 && b.y < ship.y + SHIP_H / 2) {
+      blocks.splice(i, 1);
+      hitShip();
+    }
+  }
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy; p.vy += 0.12; p.life -= dt * 1.8;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  for (const s of stars) { s.tw += dt * 2; }
+}
+
+/* ---- drawing ---- */
+function glowRect(x, y, w, h, color) {
+  ctx.save();
+  ctx.shadowColor = color; ctx.shadowBlur = 22;
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
+
+function drawShip() {
+  if (ship.inv > 0 && Math.floor(performance.now() / 90) % 2 === 0) return; // blink while invulnerable
+  ctx.save();
+  ctx.translate(ship.x, ship.y);
+  ctx.shadowColor = "#22e6ff"; ctx.shadowBlur = 26;
+  ctx.fillStyle = "#22e6ff";
+  ctx.beginPath();
+  ctx.moveTo(0, -SHIP_H / 2);
+  ctx.lineTo(SHIP_W / 2, SHIP_H / 2);
+  ctx.lineTo(0, SHIP_H / 4);
+  ctx.lineTo(-SHIP_W / 2, SHIP_H / 2);
+  ctx.closePath();
+  ctx.fill();
+  // cockpit
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#e8fdff";
+  ctx.beginPath(); ctx.arc(0, -2, 7, 0, Math.PI * 2); ctx.fill();
+  // engine flame
+  const fl = 14 + Math.random() * 12;
+  ctx.shadowColor = "#ff9d00"; ctx.shadowBlur = 18;
+  ctx.fillStyle = "#ff9d00";
+  ctx.beginPath();
+  ctx.moveTo(-10, SHIP_H / 2);
+  ctx.lineTo(0, SHIP_H / 2 + fl);
+  ctx.lineTo(10, SHIP_H / 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawHeart(x, y, size, filled) {
+  ctx.save();
+  ctx.translate(x, y); ctx.scale(size / 16, size / 16);
+  ctx.beginPath();
+  ctx.moveTo(0, 5);
+  ctx.bezierCurveTo(-11, -4, -6, -12, 0, -6);
+  ctx.bezierCurveTo(6, -12, 11, -4, 0, 5);
+  ctx.closePath();
+  if (filled) {
+    ctx.shadowColor = "#ff2d55"; ctx.shadowBlur = 14;
+    ctx.fillStyle = "#ff2d55"; ctx.fill();
+  } else {
+    ctx.strokeStyle = "#5f6b8a"; ctx.lineWidth = 2; ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function draw() {
+  ctx.save();
+  if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+
+  // background: deep-space gradient
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#070720");
+  g.addColorStop(0.6, "#0a0a2e");
+  g.addColorStop(1, "#120826");
+  ctx.fillStyle = g;
+  ctx.fillRect(-20, -20, W + 40, H + 40);
+
+  // stars
+  for (const s of stars) {
+    ctx.globalAlpha = 0.25 + 0.55 * Math.abs(Math.sin(s.tw));
+    ctx.fillStyle = "#aebfff";
+    ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+  ctx.globalAlpha = 1;
+
+  // side rails
+  ctx.fillStyle = "rgba(34,230,255,0.12)";
+  ctx.fillRect(0, 0, 4, H);
+  ctx.fillRect(W - 4, 0, 4, H);
+
+  // blocks
+  for (const b of blocks) {
+    ctx.save();
+    ctx.translate(b.x + b.w / 2, b.y + b.h / 2);
+    ctx.rotate(b.rot);
+    glowRect(-b.w / 2, -b.h / 2, b.w, b.h, b.color);
+    ctx.fillStyle = "rgba(255,255,255,0.35)";
+    ctx.fillRect(-b.w / 2, -b.h / 2, b.w, 5);
+    ctx.restore();
+  }
+
+  // particles
+  for (const p of particles) {
+    ctx.globalAlpha = Math.max(0, p.life);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+  }
+  ctx.globalAlpha = 1;
+
+  if (!over) drawShip();
+
+  // HUD: score big on top
+  ctx.textAlign = "center";
+  ctx.shadowColor = "#22e6ff"; ctx.shadowBlur = 18;
+  ctx.fillStyle = "#e8fdff";
+  ctx.font = "800 84px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(String(score), W / 2, 116);
+  ctx.shadowBlur = 0;
+  ctx.font = "600 22px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillStyle = "#8fa3c8";
+  ctx.fillText("S C O R E", W / 2, 152);
+
+  // lives: hearts top right
+  for (let i = 0; i < 3; i++) {
+    drawHeart(W - 52 - i * 52, 66, 30, i < lives);
+  }
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#8fa3c8";
+  ctx.font = "600 20px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("SPEED x" + speed.toFixed(1), W - 28, 122);
+
+  // game over screen
+  if (over) {
+    ctx.fillStyle = "rgba(5,5,20,0.72)";
+    ctx.fillRect(-20, -20, W + 40, H + 40);
+    ctx.textAlign = "center";
+    ctx.shadowColor = "#ff2d95"; ctx.shadowBlur = 30;
+    ctx.fillStyle = "#ff5ea8";
+    ctx.font = "800 96px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("GAME OVER", W / 2, H / 2 - 60);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "#e8fdff";
+    ctx.font = "700 52px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("SCORE " + score, W / 2, H / 2 + 20);
+    ctx.fillStyle = "#22e6ff";
+    ctx.font = "600 30px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("TAP OR PRESS R TO RESTART", W / 2, H / 2 + 90);
+  }
+
+  // hit flash
+  if (flash > 0) {
+    ctx.fillStyle = "rgba(255,45,85," + (flash * 0.5).toFixed(3) + ")";
+    ctx.fillRect(-20, -20, W + 40, H + 40);
+  }
+  ctx.restore();
+}
+
+/* ---- main loop ---- */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.0667, (now - last) / 1000);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* Tiny read-only handle so an automated smoke test can see the state. */
+window.__neon = {
+  state: () => ({
+    score, lives, over, running, speed,
+    shipX: ship.x, shipY: ship.y,
+    blocks: blocks.map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h }))
+  })
+};
+</script>
+</body>
+</html>

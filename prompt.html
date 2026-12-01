@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ONE PROMPT. ONE GAME.</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%; background: #050514;
+    font-family: "Segoe UI", system-ui, sans-serif; color: #e8fdff;
+    overflow: hidden;
+  }
+  .wrap { padding: 180px 70px 0 70px; }
+  h1 {
+    font-size: 118px; line-height: 1.04; font-weight: 800; margin: 0 0 90px 0;
+    letter-spacing: -2px;
+  }
+  h1 .cyan { color: #22e6ff; text-shadow: 0 0 34px rgba(34,230,255,.65); }
+  h1 .pink { color: #ff5ea8; text-shadow: 0 0 34px rgba(255,45,149,.55); }
+  .prompt-box {
+    background: #0b0b24; border: 2px solid #22305a; border-radius: 22px;
+    padding: 44px 40px; min-height: 420px;
+    box-shadow: 0 0 60px rgba(34,230,255,.12);
+  }
+  .prompt-box .label {
+    color: #8fa3c8; font-size: 26px; letter-spacing: 4px; margin-bottom: 26px;
+    font-weight: 600;
+  }
+  #typed {
+    font-family: "DejaVu Sans Mono", monospace; font-size: 40px; line-height: 1.55;
+    color: #d7f9ff; word-wrap: break-word; white-space: pre-wrap;
+  }
+  .caret {
+    display: inline-block; width: 22px; height: 48px; background: #22e6ff;
+    vertical-align: -6px; margin-left: 4px;
+    animation: blink 0.7s steps(1) infinite;
+    box-shadow: 0 0 18px rgba(34,230,255,.9);
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+  .foot {
+    margin-top: 70px; color: #5f6b8a; font-size: 28px; letter-spacing: 3px;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ONE PROMPT.<br><span class="cyan">ONE GAME.</span></h1>
+  <div class="prompt-box">
+    <div class="label">▸ AGENT PROMPT</div>
+    <span id="typed"></span><span class="caret"></span>
+  </div>
+  <div class="foot">MY AI AGENT BUILDS IT — LIVE</div>
+</div>
+<script>
+  const PROMPT = "Build me a tiny browser game in one HTML file: a neon ship dodges falling blocks, arrow keys or drag to move, +1 score per dodge, 3 lives, faster over time, game over screen with restart.";
+  const el = document.getElementById("typed");
+  let i = 0;
+  function tick() {
+    if (i <= PROMPT.length) {
+      el.textContent = PROMPT.slice(0, i);
+      i++;
+      setTimeout(tick, 10);
+    }
+  }
+  setTimeout(tick, 150);
+</script>
+</body>
+</html>
